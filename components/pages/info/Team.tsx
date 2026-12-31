@@ -1,6 +1,5 @@
-"use client"
 import { InfoPage } from "../../InfoPage"
-import { Link } from "react-router-dom"
+import Link from "next/link"
 
 const members = [
   {
@@ -51,7 +50,7 @@ export function Team() {
         ))}
       </div>
       <p>
-        Want to follow the project? See the <Link to="/careers">FoodiezX updates</Link>.
+        Want to follow the project? See the <Link href="/careers">FoodiezX updates</Link>.
       </p>
     </InfoPage>
   )

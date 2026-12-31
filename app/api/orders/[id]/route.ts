@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server"
 import { db } from "@/lib/db"
 import { requireAuth } from "@/lib/auth"
+import { cancelOrder } from "@/lib/orders"
 
 export async function GET(
   req: NextRequest,
@@ -39,22 +40,9 @@ export async function DELETE(
 
   const order = db.getOrderById(id)
   if (!order || order.userId !== auth.userId) {
-    return NextResponse.json({ message: "Order not found" }, { status: 404 })
+    return NextResponse.json({ error: "Order not found" }, { status: 404 })
   }
-  if (order.status === "cancelled") {
-    return NextResponse.json({ message: "Order is already cancelled" }, { status: 400 })
-  }
-  if (order.status === "delivered") {
-    return NextResponse.json({ message: "Order has been delivered and cannot be cancelled" }, { status: 400 })
-  }
-  if (order.status === "on-the-way") {
-    return NextResponse.json({ message: "Rider is already on the way — please use the help option instead" }, { status: 409 })
-  }
-  if (order.status !== "preparing") {
-    return NextResponse.json({ message: "This order cannot be cancelled in its current state" }, { status: 409 })
-  }
-
-  order.statusHistory = [...(order.statusHistory || []), { status: "cancelled", at: Date.now() }]
-  db.updateOrder(id, { status: "cancelled" })
-  return NextResponse.json({ id, status: "cancelled", cancelledAt: Date.now() })
+  const error = cancelOrder(order)
+  if (error) return NextResponse.json({ error }, { status: 409 })
+  return NextResponse.json({ id, status: "cancelled", wallet: db.getUserById(auth.userId)?.wallet })
 }

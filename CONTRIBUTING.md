@@ -11,7 +11,7 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-The root application uses Next.js route handlers under `app/api/`, a client shell in `App.tsx`, the Zustand store in `store/useStore.ts`, and a process-local data layer in `lib/db.ts`. The `server/` directory is a separate Express/SQLite runtime and should not be modified as though it shared state with the Next.js application.
+The root application uses Next.js route handlers under `app/api/`, one page file per route under `app/`, the Zustand store in `store/useStore.ts`, and a process-local data layer in `lib/db.ts`. The `server/` directory is a separate Express/SQLite runtime and should not be modified as though it shared state with the Next.js application.
 
 ## Before opening a pull request
 

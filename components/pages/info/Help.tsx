@@ -1,6 +1,5 @@
-"use client"
 import { InfoPage } from "../../InfoPage"
-import { Link } from "react-router-dom"
+import Link from "next/link"
 import { ShoppingCart, CreditCard, Bike, RotateCcw, MapPin, Star } from "lucide-react"
 
 const topics = [
@@ -29,7 +28,7 @@ export function Help() {
       <h2>Still need help?</h2>
       <p>
         Our support team is online daily from 8 AM to midnight. Reach us through the{" "}
-        <Link to="/contact">contact form</Link>, or read our <Link to="/faq">frequently asked questions</Link>
+        <Link href="/contact">contact form</Link>, or read our <Link href="/faq">frequently asked questions</Link>
         {" "}for instant answers.
       </p>
     </InfoPage>

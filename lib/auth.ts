@@ -1,9 +1,12 @@
 import jwt from "jsonwebtoken"
-import { NextRequest, NextResponse } from "next/server"
+import { NextResponse, type NextRequest } from "next/server"
 import { db, type UserRole } from "@/lib/db"
 
-export const JWT_SECRET =
-  (typeof process !== "undefined" && process.env.JWT_SECRET) || "foodiezx-dev-secret"
+// Without JWT_SECRET, use a random per-process key rather than a public default that anyone
+// could sign tokens with. Accounts are process-local too, so sessions lose nothing extra.
+const globalSecret = globalThis as typeof globalThis & { __foodiexzJwtSecret?: string }
+const JWT_SECRET =
+  process.env.JWT_SECRET || (globalSecret.__foodiexzJwtSecret ??= crypto.randomUUID() + crypto.randomUUID())
 
 export function signToken(userId: string): string {
   return jwt.sign({ userId }, JWT_SECRET, { expiresIn: "30d" })
@@ -12,7 +15,7 @@ export function signToken(userId: string): string {
 export function decodeToken(token: string): { userId: string } | null {
   try {
     const decoded = jwt.verify(token, JWT_SECRET)
-    return { userId: (decoded as any).userId }
+    return typeof decoded === "object" && typeof decoded.userId === "string" ? { userId: decoded.userId } : null
   } catch {
     return null
   }
@@ -22,7 +25,7 @@ export function unauthorized(message = "No token"): NextResponse {
   return NextResponse.json({ error: message }, { status: 401 })
 }
 
-export async function requireAuth(req: NextRequest): Promise<{ userId: string } | NextResponse> {
+export async function requireAuth(req: Request): Promise<{ userId: string } | NextResponse> {
   const header = req.headers.get("authorization")
   const token = header?.startsWith("Bearer ") ? header.slice(7) : null
   if (!token) return unauthorized("No token")

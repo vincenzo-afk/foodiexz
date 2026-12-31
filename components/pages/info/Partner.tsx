@@ -1,6 +1,6 @@
 "use client"
 import { InfoPage } from "../../InfoPage"
-import { Link } from "react-router-dom"
+import Link from "next/link"
 import { TrendingUp, Store, Truck, BarChart3 } from "lucide-react"
 import { Button } from "../../ui/button"
 import { toast } from "sonner"
@@ -56,7 +56,7 @@ export function Partner() {
         </Button>
       </div>
       <p className="pt-2">
-        Questions? Visit the <Link to="/help">help center</Link> or <Link to="/contact">reach out directly</Link>.
+        Questions? Visit the <Link href="/help">help center</Link> or <Link href="/contact">reach out directly</Link>.
       </p>
     </InfoPage>
   )

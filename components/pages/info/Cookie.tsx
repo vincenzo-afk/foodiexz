@@ -1,6 +1,5 @@
-"use client"
 import { InfoPage } from "../../InfoPage"
-import { Link } from "react-router-dom"
+import Link from "next/link"
 
 const types = [
   {
@@ -54,8 +53,8 @@ export function Cookie() {
       </p>
       <p>
         For more detail on how your data is handled, see our{" "}
-        <Link to="/privacy">Privacy Policy</Link>. Questions?{" "}
-        <Link to="/contact">Contact us</Link>.
+        <Link href="/privacy">Privacy Policy</Link>. Questions?{" "}
+        <Link href="/contact">Contact us</Link>.
       </p>
     </InfoPage>
   )

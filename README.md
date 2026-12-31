@@ -39,7 +39,7 @@
 
 ## <a name="about-the-project"></a>About the Project
 
-foodiexz is a food-ordering web application that combines restaurant discovery, menu browsing, cart validation, authenticated checkout, delivery tracking, scheduled orders, wallet payments, reviews, notifications, and operational analytics in one product flow. The visible interface is mounted through `App.tsx` and the catch-all App Router page, while the primary backend surface is implemented with Next.js route handlers under `app/api/`.[^1] [^2]
+foodiexz is a food-ordering web application that combines restaurant discovery, menu browsing, cart validation, authenticated checkout, delivery tracking, scheduled orders, wallet payments, reviews, notifications, and operational analytics in one product flow. Every page is a real App Router route under `app/`, with the home and restaurant pages rendered on the server, while the primary backend surface is implemented with Next.js route handlers under `app/api/`.[^1] [^2]
 
 The project currently uses a process-local data layer seeded from `lib/seedData.ts`. It is straightforward to run locally, but mutable data is not durable across server restarts or instance replacement. The repository also retains a separate Express/SQLite server path under `server/`, which should be treated as an alternate legacy runtime rather than a synchronized second backend.[^3]
 
@@ -66,8 +66,8 @@ The repository includes an editable HTML/GSAP composition and a rendered MP4 ove
 
 ```mermaid
 flowchart LR
-  Browser[React UI and Zustand store] --> Bridge[App Router catch-all page]
-  Bridge --> Routes[Next.js API route handlers]
+  Pages[App Router pages] --> Browser[React UI and Zustand store]
+  Browser --> Routes[Next.js API route handlers]
   Routes --> Auth[JWT auth and role guards]
   Routes --> Validation[Zod request validation]
   Routes --> Data[Process-local repository data]
@@ -82,7 +82,7 @@ flowchart LR
 
 | Area | Technologies used in the repository |
 |---|---|
-| Frontend | React `19.2.8`, React Router, Zustand, Tailwind CSS `4.1.9`, Radix UI, Lucide React, Recharts, React Leaflet |
+| Frontend | React `19.2.8` with View Transitions, Zustand, Tailwind CSS 4, Lucide React, Leaflet, Sonner |
 | Backend | Next.js `16.3.0` App Router route handlers, TypeScript, JWT authentication, Zod `3.25.76` validation |
 | Data and storage | Process-local repository data in `lib/db.ts`, seeded catalog data in `lib/seedData.ts`, client persistence through Zustand middleware |
 | Legacy server path | `server/index.js` contains an Express-based server path with SQLite dependencies; the current frontend/API architecture is the Next.js path under `app/` |
@@ -114,7 +114,7 @@ Create `.env.local` only when you need to override the documented defaults. The 
 | Variable | Used by | Purpose and default |
 |---|---|---|
 | `NEXT_PUBLIC_API_URL` | `lib/api.ts` | Browser API base URL; defaults to `/api`. |
-| `JWT_SECRET` | `lib/auth.ts`, legacy `server/index.js` | JWT signing and verification secret; the Next.js helper has a development fallback, so set a strong secret outside local development. |
+| `JWT_SECRET` | `lib/auth.ts`, legacy `server/index.js` | JWT signing and verification secret; when unset, the Next.js helper uses a random secret per process, so sessions end on restart. Always set it in production. |
 | `ADMIN_EMAIL` | `app/api/auth/signup/route.ts` | Signup email that receives the `admin` role. |
 | `CRON_SECRET` | `app/api/jobs/scheduled-orders/route.ts` | Secret used to authorize the scheduled-order job endpoint. |
 | `PORT` | legacy `server/index.js` | Express server port; defaults to `5000` when the legacy server is used. |
@@ -245,20 +245,21 @@ The repository does not include an OpenAPI document. For exact payload fields, r
 ```text
 foodiexz/
 ├── app/
-│   ├── [[...slug]]/page.tsx       # Catch-all page that mounts App.tsx
+│   ├── layout.tsx, globals.css    # Shell, design tokens, and animations
+│   ├── <route>/page.tsx           # One file per page
 │   └── api/                       # Next.js route handlers
-├── components/                    # Reusable UI and Radix-based components
+├── components/                    # Reusable UI; screens live in components/pages/
 ├── lib/
 │   ├── api.ts                     # Browser API wrapper
 │   ├── auth.ts                    # JWT and role guards
 │   ├── db.ts                      # Process-local repository and tracking logic
+│   ├── orders.ts, wallet.ts       # Order status, refunds, and wallet movements
+│   ├── pricing.ts                 # Bill calculation shared by client and server
 │   ├── seedData.ts                # Restaurants, dishes, and offers
 │   └── validation.ts              # Zod request schemas
 ├── public/                        # Icons, logos, and static assets
 ├── server/                        # Legacy Express/SQLite server path
 ├── store/useStore.ts              # Persisted Zustand client store
-├── styles/globals.css             # Tailwind and application design tokens
-├── App.tsx                        # Main client application shell
 ├── package.json                   # Scripts and dependencies
 ├── pnpm-lock.yaml                 # Resolved dependency graph
 └── .github/workflows/ci.yml       # CI: typecheck, lint, test, build
@@ -301,7 +302,7 @@ pnpm test
 pnpm build
 ```
 
-The test suite uses Vitest and includes database and validation tests. CI runs on pushes and pull requests targeting `main`, installs with `pnpm install --frozen-lockfile`, and executes type checking, linting, unit tests, and a production build in one quality job.[^5]
+The test suite uses Vitest and includes database, order, pricing, and validation tests. CI runs on pushes and pull requests targeting `main`, installs with `pnpm install --frozen-lockfile`, and executes type checking, linting, unit tests, and a production build in one quality job.[^5]
 
 The editable showcase composition is independently validated with HyperFrames and rendered to an 18-second MP4. Its project files live under [`docs/video/foodiexz-showcase/`](docs/video/foodiexz-showcase/).
 
@@ -327,7 +328,7 @@ Use clear, imperative commit messages such as `feat: add scheduled order reminde
 
 The application uses JWT authentication and role guards, Zod input validation, server-side order total recalculation, coupon reconciliation, idempotency-key handling, and a secret-protected scheduled-order job route.[^6] [^8] These controls are application behaviors, not a substitute for production secret management or durable infrastructure.
 
-Do not use the development JWT fallback in production. Report a suspected vulnerability privately through the repository owner’s [GitHub security page](https://github.com/vincenzo-afk/foodiexz/security), if enabled, or contact the maintainer through the repository profile. Do not disclose exploitable details in a public issue.
+Set `JWT_SECRET` in production; without it every server process signs sessions with its own random secret. Report a suspected vulnerability privately through the repository owner’s [GitHub security page](https://github.com/vincenzo-afk/foodiexz/security), if enabled, or contact the maintainer through the repository profile. Do not disclose exploitable details in a public issue.
 
 The repository’s vulnerability-reporting process is documented in [`SECURITY.md`](SECURITY.md). No response-time or supported-version promise is made here, and no Dependabot configuration is currently tracked.
 
@@ -341,7 +342,7 @@ No `LICENSE` file is currently present in the repository. Until the owner adds a
 
 ## <a name="acknowledgments"></a>Acknowledgments
 
-The project uses open-source libraries including Next.js, React, TypeScript, Tailwind CSS, Radix UI, Zustand, Zod, Vitest, Leaflet, Recharts, and Lucide React. The repository also records UI and image attributions in [`Attributions.md`](Attributions.md).
+The project uses open-source libraries including Next.js, React, TypeScript, Tailwind CSS, Zustand, Zod, Vitest, Leaflet, and Lucide React. The repository also records UI and image attributions in [`Attributions.md`](Attributions.md).
 
 The current GitHub contributor is **vincenzo-afk**, the owner of [github.com/vincenzo-afk/foodiexz](https://github.com/vincenzo-afk/foodiexz).
 
@@ -349,7 +350,7 @@ The current GitHub contributor is **vincenzo-afk**, the owner of [github.com/vin
 
 ## <a name="references"></a>References
 
-[^1]: [Application entry point](https://github.com/vincenzo-afk/foodiexz/blob/main/App.tsx) and [catch-all App Router page](https://github.com/vincenzo-afk/foodiexz/blob/main/app/%5B%5B...slug%5D%5D/page.tsx)
+[^1]: [App Router pages](https://github.com/vincenzo-afk/foodiexz/tree/main/app)
 [^2]: [Next.js API route handlers](https://github.com/vincenzo-afk/foodiexz/tree/main/app/api)
 [^3]: [Repository data layer](https://github.com/vincenzo-afk/foodiexz/blob/main/lib/db.ts) and [seed data](https://github.com/vincenzo-afk/foodiexz/blob/main/lib/seedData.ts)
 [^4]: [Package manifest](https://github.com/vincenzo-afk/foodiexz/blob/main/package.json) and [resolved dependency lockfile](https://github.com/vincenzo-afk/foodiexz/blob/main/pnpm-lock.yaml)

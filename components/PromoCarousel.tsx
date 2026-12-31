@@ -1,117 +1,71 @@
-import { useState, useEffect } from "react";
-import { motion, AnimatePresence } from "motion/react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+"use client"
 
-// Real campaigns matching the seeded offers (see lib/seedData.ts).
+import { useEffect, useState } from "react"
+import { ChevronLeft, ChevronRight } from "lucide-react"
+
+// Matches the seeded offers in lib/seedData.ts.
 const promos = [
-  {
-    id: 1,
-    title: "50% OFF",
-    subtitle: "On orders above ₹199 — up to ₹100",
-    background: "linear-gradient(135deg, oklch(0.62 0.21 29) 0%, oklch(0.48 0.18 29) 100%)",
-    code: "FOODIE50"
-  },
-  {
-    id: 2,
-    title: "Free Delivery",
-    subtitle: "On orders above ₹199",
-    background: "linear-gradient(135deg, oklch(0.72 0.17 50) 0%, oklch(0.55 0.21 29) 100%)",
-    code: "FREEDEL"
-  },
-  {
-    id: 3,
-    title: "₹100 OFF",
-    subtitle: "Welcome offer — orders above ₹299",
-    background: "linear-gradient(135deg, oklch(0.78 0.12 45) 0%, oklch(0.62 0.21 29) 100%)",
-    code: "WELCOME100"
-  }
-];
+  { title: "50% OFF", subtitle: "On orders above ₹199, up to ₹100", code: "FOODIE50", background: "linear-gradient(135deg, oklch(0.58 0.21 29), oklch(0.45 0.18 29))" },
+  { title: "Free Delivery", subtitle: "On orders above ₹199", code: "FREEDEL", background: "linear-gradient(135deg, oklch(0.6 0.17 50), oklch(0.5 0.2 29))" },
+  { title: "₹100 OFF", subtitle: "Welcome offer on orders above ₹299", code: "WELCOME100", background: "linear-gradient(135deg, oklch(0.6 0.13 45), oklch(0.52 0.2 29))" },
+]
+
+const arrow =
+  "press absolute top-1/2 -mt-5 flex size-10 items-center justify-center rounded-full bg-white/20 text-white hover:bg-white/30"
 
 export function PromoCarousel() {
-  const [currentIndex, setCurrentIndex] = useState(0);
-  
+  const [index, setIndex] = useState(0)
+  const [paused, setPaused] = useState(false)
+  const go = (step: number) => setIndex((i) => (i + step + promos.length) % promos.length)
+
   useEffect(() => {
-    const timer = setInterval(() => {
-      setCurrentIndex((prev) => (prev + 1) % promos.length);
-    }, 4000);
-    
-    return () => clearInterval(timer);
-  }, []);
-  
-  const next = () => {
-    setCurrentIndex((prev) => (prev + 1) % promos.length);
-  };
-  
-  const prev = () => {
-    setCurrentIndex((prev) => (prev - 1 + promos.length) % promos.length);
-  };
-  
+    if (paused || matchMedia("(prefers-reduced-motion: reduce)").matches) return
+    // Restarts on every change, so a manual click always gets a full interval.
+    const timer = setTimeout(() => setIndex((i) => (i + 1) % promos.length), 5000)
+    return () => clearTimeout(timer)
+  }, [index, paused])
+
   return (
-    <div className="relative h-48 rounded-2xl overflow-hidden">
-      <AnimatePresence mode="wait">
-        <motion.div
-          key={currentIndex}
-          initial={{ opacity: 0, x: 100 }}
-          animate={{ opacity: 1, x: 0 }}
-          exit={{ opacity: 0, x: -100 }}
-          transition={{ duration: 0.5 }}
-          className="absolute inset-0 px-16 text-white flex flex-col justify-center"
-          style={{ background: promos[currentIndex].background }}
-        >
-          <motion.h2
-            initial={{ y: 20, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            transition={{ delay: 0.2 }}
-            className="mb-2 text-white"
-          >
-            {promos[currentIndex].title}
-          </motion.h2>
-          <motion.p
-            initial={{ y: 20, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            transition={{ delay: 0.3 }}
-            className="text-white/90 mb-4"
-          >
-            {promos[currentIndex].subtitle}
-          </motion.p>
-          <motion.div
-            initial={{ y: 20, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            transition={{ delay: 0.4 }}
-            className="inline-flex"
-          >
-            <span className="px-4 py-2 bg-white/20 backdrop-blur-sm rounded-lg border border-white/30">
-              Code: {promos[currentIndex].code}
-            </span>
-          </motion.div>
-        </motion.div>
-      </AnimatePresence>
-      
-      <button
-        onClick={prev}
-        className="absolute left-4 top-1/2 -translate-y-1/2 w-10 h-10 bg-white/20 backdrop-blur-sm rounded-full flex items-center justify-center hover:bg-white/30 transition-colors z-10"
+    <div
+      role="region"
+      aria-roledescription="carousel"
+      aria-label="Offers"
+      onPointerEnter={() => setPaused(true)}
+      onPointerLeave={() => setPaused(false)}
+      onFocus={() => setPaused(true)}
+      onBlur={() => setPaused(false)}
+      className="relative h-48 overflow-hidden rounded-2xl"
+    >
+      <div
+        className="flex h-full transition-transform duration-600 ease-out-soft"
+        style={{ transform: `translateX(-${index * 100}%)` }}
       >
-        <ChevronLeft className="w-6 h-6 text-white" />
+        {promos.map((promo, i) => (
+          <div
+            key={promo.code}
+            aria-hidden={i !== index}
+            className="flex w-full shrink-0 flex-col items-start justify-center px-16 text-white"
+            style={{ background: promo.background }}
+          >
+            <p className="mb-1 text-3xl font-bold">{promo.title}</p>
+            <p className="mb-4">{promo.subtitle}</p>
+            <span className="rounded-lg border border-white/30 bg-white/20 px-4 py-2 font-medium">Code: {promo.code}</span>
+          </div>
+        ))}
+      </div>
+      <button type="button" onClick={() => go(-1)} aria-label="Previous offer" className={`${arrow} left-3`}>
+        <ChevronLeft className="size-6" />
       </button>
-      
-      <button
-        onClick={next}
-        className="absolute right-4 top-1/2 -translate-y-1/2 w-10 h-10 bg-white/20 backdrop-blur-sm rounded-full flex items-center justify-center hover:bg-white/30 transition-colors z-10"
-      >
-        <ChevronRight className="w-6 h-6 text-white" />
+      <button type="button" onClick={() => go(1)} aria-label="Next offer" className={`${arrow} right-3`}>
+        <ChevronRight className="size-6" />
       </button>
-      
-      <div className="absolute bottom-5 left-0 right-0 flex justify-center gap-2 z-10">
-        {promos.map((_, index) => (
-          <button
-            key={index}
-            onClick={() => setCurrentIndex(index)}
-            className={`w-2 h-2 rounded-full transition-all ${
-              index === currentIndex ? 'bg-white w-6' : 'bg-white/50'
-            }`}
-          />
+      <div className="absolute inset-x-0 bottom-2 flex justify-center">
+        {promos.map((promo, i) => (
+          <button key={promo.code} type="button" onClick={() => setIndex(i)} aria-label={`Show offer ${i + 1}`} aria-current={i === index} className="p-2">
+            <span className={`block size-2 rounded-full bg-white transition-opacity ${i === index ? "" : "opacity-50"}`} />
+          </button>
         ))}
       </div>
     </div>
-  );
+  )
 }

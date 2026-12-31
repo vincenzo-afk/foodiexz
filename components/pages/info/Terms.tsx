@@ -1,6 +1,5 @@
-"use client"
 import { InfoPage } from "../../InfoPage"
-import { Link } from "react-router-dom"
+import Link from "next/link"
 
 const sections = [
   {
@@ -56,7 +55,7 @@ export function Terms() {
       ))}
       <p>
         For questions about these terms, contact us via the{" "}
-        <Link to="/contact">contact page</Link> or write to legal@foodiezx.com.
+        <Link href="/contact">contact page</Link> or write to legal@foodiezx.com.
       </p>
     </InfoPage>
   )

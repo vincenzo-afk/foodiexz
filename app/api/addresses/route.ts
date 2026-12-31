@@ -24,7 +24,7 @@ export async function POST(req: NextRequest) {
     const makeDefault = isDefault || userAddresses.length === 0
     if (makeDefault) db.clearDefaultsForUser(auth.userId)
     db.createAddress({
-      id: "ADDR" + Date.now(),
+      id: `ADDR-${crypto.randomUUID()}`,
       userId: auth.userId,
       type,
       address,

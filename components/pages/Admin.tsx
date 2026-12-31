@@ -1,12 +1,16 @@
-import { useEffect, useState } from "react"
-import { Link } from "react-router-dom"
-import { BarChart3, ShieldCheck, Users, BellRing, ArrowLeft, RefreshCw } from "lucide-react"
-import { api } from "../../lib/api"
-import { useStore } from "../../store/useStore"
-import { Button } from "../ui/button"
-import { toast } from "sonner"
+"use client"
 
-interface AdminOverview {
+import { useCallback, useEffect, useState } from "react"
+import { BarChart3, BellRing, RefreshCw, ShieldCheck, Store, Users } from "lucide-react"
+import { toast } from "sonner"
+import { api, errorMessage } from "@/lib/api"
+import type { DbAuditLog, UserRole } from "@/lib/db"
+import { useStore } from "@/store/useStore"
+import { PageTitle } from "../InfoPage"
+import { EmptyState, RequireAuth, Skeleton } from "../States"
+import { Button } from "../ui/button"
+
+interface Overview {
   users: number
   restaurants: number
   openRestaurants: number
@@ -19,106 +23,176 @@ interface AdminOverview {
   revenue: number
   scheduledOrders: number
   failedNotifications: unknown[]
-  recentAudit: { id: string; action: string; targetType: string; targetId: string; createdAt: string }[]
+  recentAudit: DbAuditLog[]
 }
-
 interface AdminUser {
   id: string
   name: string
   email: string
-  role: "user" | "admin" | "restaurant_manager"
-  memberships?: { restaurantId: string }[]
+  role: UserRole
 }
 
-export function Admin() {
-  const { user, isAuthenticated } = useStore()
-  const [overview, setOverview] = useState<AdminOverview | null>(null)
-  const [users, setUsers] = useState<AdminUser[]>([])
-  const [loading, setLoading] = useState(true)
+function Panel({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section className="overflow-hidden rounded-xl border border-border bg-card">
+      <h2 className="border-b border-border p-5 font-bold">{title}</h2>
+      {children}
+    </section>
+  )
+}
 
-  const load = async () => {
-    setLoading(true)
+function Dashboard() {
+  const [overview, setOverview] = useState<Overview | null>(null)
+  const [users, setUsers] = useState<AdminUser[]>([])
+
+  const load = useCallback(async () => {
     try {
       const [nextOverview, nextUsers] = await Promise.all([api.getAdminOverview(), api.getAdminUsers()])
       setOverview(nextOverview)
-      setUsers(Array.isArray(nextUsers) ? nextUsers : [])
+      setUsers(nextUsers)
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Unable to load admin dashboard")
-    } finally {
-      setLoading(false)
+      toast.error(errorMessage(error, "Could not load the dashboard"))
     }
-  }
+  }, [])
 
   useEffect(() => {
-    if (user?.role === "admin") void load()
-    else setLoading(false)
-  }, [user?.role])
+    void load()
+  }, [load])
 
-  const changeRole = async (id: string, role: string) => {
+  const changeRole = async (id: string, role: UserRole) => {
     try {
       await api.updateUserRole(id, role)
-      setUsers((current) => current.map((item) => item.id === id ? { ...item, role: role as AdminUser["role"] } : item))
+      setUsers((all) => all.map((u) => (u.id === id ? { ...u, role } : u)))
       toast.success("User role updated")
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Unable to update role")
+      toast.error(errorMessage(error, "Could not update the role"))
     }
   }
 
-  if (!isAuthenticated || user?.role !== "admin") {
+  if (!overview) {
     return (
-      <div className="max-w-2xl mx-auto px-4 py-16 text-center">
-        <ShieldCheck className="w-12 h-12 mx-auto mb-4 text-muted-foreground opacity-50" />
-        <h1 className="text-2xl font-bold mb-2">Admin access required</h1>
-        <p className="text-muted-foreground mb-6">This workspace is available only to configured FoodiezX administrators.</p>
-        <Button asChild><Link to="/">Back to FoodiezX</Link></Button>
+      <div className="mx-auto max-w-6xl px-4 py-8">
+        <Skeleton />
       </div>
     )
   }
 
-  if (loading || !overview) {
-    return <div className="max-w-6xl mx-auto px-4 py-12"><div className="h-8 w-8 border-4 border-primary border-t-transparent rounded-full animate-spin mx-auto" /></div>
-  }
-
   const metrics = [
-    ["Users", overview.users, Users],
-    ["Open restaurants", `${overview.openRestaurants}/${overview.restaurants}`, ShieldCheck],
-    ["Active orders", overview.activeOrders, BellRing],
-    ["Revenue", `₹${overview.revenue.toLocaleString("en-IN")}`, BarChart3],
-  ] as const
+    { label: "Users", value: overview.users, icon: Users },
+    { label: "Open restaurants", value: `${overview.openRestaurants}/${overview.restaurants}`, icon: Store },
+    { label: "Active orders", value: overview.activeOrders, icon: BellRing },
+    { label: "Revenue", value: `₹${overview.revenue.toLocaleString("en-IN")}`, icon: BarChart3 },
+  ]
+  const health = [
+    ["Confirmed orders", overview.confirmedOrders],
+    ["Cancelled orders", overview.cancelledOrders],
+    ["Scheduled orders", overview.scheduledOrders],
+    ["Failed notifications", overview.failedNotifications.length],
+  ]
+  const funnel = [
+    ["Searches", overview.searches],
+    ["Restaurant views", overview.restaurantViews],
+    ["Cart additions", overview.cartAdds],
+    ["Confirmed orders", overview.confirmedOrders],
+  ]
 
   return (
-    <div className="max-w-6xl mx-auto px-4 py-8 space-y-8">
+    <div className="mx-auto max-w-6xl space-y-6 px-4 py-8">
       <div className="flex items-center justify-between gap-4">
-        <div>
-          <Link to="/" className="text-sm text-muted-foreground hover:text-foreground inline-flex items-center gap-1 mb-3"><ArrowLeft className="w-4 h-4" /> FoodiezX</Link>
-          <h1 className="text-3xl font-bold">Operations dashboard</h1>
-          <p className="text-muted-foreground">Manage access, monitor order health, and review operational events.</p>
-        </div>
-        <Button variant="outline" onClick={() => void load()}><RefreshCw className="w-4 h-4" /> Refresh</Button>
+        <PageTitle back="/">Operations dashboard</PageTitle>
+        <Button variant="outline" onClick={() => void load()}>
+          <RefreshCw /> Refresh
+        </Button>
       </div>
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {metrics.map(([label, value, Icon]) => <div key={label} className="bg-card border border-border rounded-xl p-5"><Icon className="w-5 h-5 text-primary mb-3" /><p className="text-sm text-muted-foreground">{label}</p><p className="text-2xl font-bold mt-1">{value}</p></div>)}
-      </div>
-
-      <div className="grid lg:grid-cols-2 gap-6">
-        <section className="bg-card border border-border rounded-xl overflow-hidden">
-          <div className="p-5 border-b border-border"><h2 className="font-bold">User access</h2><p className="text-sm text-muted-foreground mt-1">Assign platform roles with server-side enforcement.</p></div>
-          <div className="divide-y divide-border">
-            {users.map((item) => <div key={item.id} className="p-4 flex items-center justify-between gap-3"><div className="min-w-0"><p className="font-medium truncate">{item.name}</p><p className="text-xs text-muted-foreground truncate">{item.email}</p></div><select value={item.role} onChange={(event) => void changeRole(item.id, event.target.value)} className="border border-border rounded-lg bg-background px-2 py-1.5 text-sm"><option value="user">User</option><option value="restaurant_manager">Restaurant manager</option><option value="admin">Admin</option></select></div>)}
-            {users.length === 0 && <p className="p-5 text-sm text-muted-foreground">No users have signed up yet.</p>}
+      <div className="stagger grid grid-cols-2 gap-4 lg:grid-cols-4">
+        {metrics.map(({ label, value, icon: Icon }) => (
+          <div key={label} className="rounded-xl border border-border bg-card p-5">
+            <Icon className="mb-3 size-5 text-primary" aria-hidden />
+            <p className="text-sm text-muted-foreground">{label}</p>
+            <p className="mt-1 text-2xl font-bold">{value}</p>
           </div>
-        </section>
-
-        <section className="bg-card border border-border rounded-xl overflow-hidden">
-          <div className="p-5 border-b border-border"><h2 className="font-bold">System health</h2><p className="text-sm text-muted-foreground mt-1">Signals that need operational attention.</p></div>
-          <div className="p-5 space-y-4 text-sm"><div className="flex justify-between"><span>Confirmed orders</span><strong>{overview.confirmedOrders}</strong></div><div className="flex justify-between"><span>Cancelled orders</span><strong>{overview.cancelledOrders}</strong></div><div className="flex justify-between"><span>Scheduled orders</span><strong>{overview.scheduledOrders}</strong></div><div className="flex justify-between"><span>Failed notifications</span><strong className={overview.failedNotifications.length ? "text-destructive" : "text-emerald-600"}>{overview.failedNotifications.length}</strong></div></div>
-        </section>
+        ))}
       </div>
 
-      <section className="bg-card border border-border rounded-xl p-5"><h2 className="font-bold mb-4">Conversion funnel</h2><div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm"><div><p className="text-muted-foreground">Searches</p><p className="text-2xl font-bold mt-1">{overview.searches}</p></div><div><p className="text-muted-foreground">Restaurant views</p><p className="text-2xl font-bold mt-1">{overview.restaurantViews}</p></div><div><p className="text-muted-foreground">Cart additions</p><p className="text-2xl font-bold mt-1">{overview.cartAdds}</p></div><div><p className="text-muted-foreground">Confirmed orders</p><p className="text-2xl font-bold mt-1">{overview.confirmedOrders}</p></div></div></section>
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Panel title="User access">
+          <ul className="divide-y divide-border">
+            {users.map((u) => (
+              <li key={u.id} className="flex items-center justify-between gap-3 p-4">
+                <div className="min-w-0">
+                  <p className="truncate font-medium">{u.name}</p>
+                  <p className="truncate text-xs text-muted-foreground">{u.email}</p>
+                </div>
+                <select
+                  aria-label={`Role for ${u.name}`}
+                  value={u.role}
+                  onChange={(e) => void changeRole(u.id, e.target.value as UserRole)}
+                  className="rounded-lg border border-border bg-background px-2 py-1.5 text-sm"
+                >
+                  <option value="user">User</option>
+                  <option value="restaurant_manager">Restaurant manager</option>
+                  <option value="admin">Admin</option>
+                </select>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+        <Panel title="System health">
+          <dl className="space-y-4 p-5 text-sm">
+            {health.map(([label, value]) => (
+              <div key={label} className="flex justify-between">
+                <dt>{label}</dt>
+                <dd className="font-bold">{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </Panel>
+      </div>
 
-      <section className="bg-card border border-border rounded-xl overflow-hidden"><div className="p-5 border-b border-border"><h2 className="font-bold">Recent audit activity</h2></div><div className="divide-y divide-border">{overview.recentAudit.map((entry) => <div key={entry.id} className="p-4 flex justify-between gap-4 text-sm"><span>{entry.action} · {entry.targetType}/{entry.targetId}</span><span className="text-muted-foreground">{new Date(entry.createdAt).toLocaleString("en-IN")}</span></div>)}{overview.recentAudit.length === 0 && <p className="p-5 text-sm text-muted-foreground">Audit activity will appear here.</p>}</div></section>
+      <Panel title="Conversion funnel">
+        <dl className="grid grid-cols-2 gap-4 p-5 text-sm md:grid-cols-4">
+          {funnel.map(([label, value]) => (
+            <div key={label}>
+              <dt className="text-muted-foreground">{label}</dt>
+              <dd className="mt-1 text-2xl font-bold">{value}</dd>
+            </div>
+          ))}
+        </dl>
+      </Panel>
+
+      <Panel title="Recent audit activity">
+        {overview.recentAudit.length === 0 ? (
+          <p className="p-5 text-sm text-muted-foreground">Audit activity will appear here.</p>
+        ) : (
+          <ul className="divide-y divide-border text-sm">
+            {overview.recentAudit.map((entry) => (
+              <li key={entry.id} className="flex justify-between gap-4 p-4">
+                <span className="min-w-0 truncate">{entry.action} · {entry.targetType}/{entry.targetId}</span>
+                <span className="shrink-0 text-muted-foreground">{new Date(entry.createdAt).toLocaleString("en-IN")}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
     </div>
+  )
+}
+
+export function Admin() {
+  const isAdmin = useStore((s) => s.user?.role === "admin")
+  return (
+    <RequireAuth icon={ShieldCheck} text="Sign in with an administrator account.">
+      {isAdmin ? (
+        <Dashboard />
+      ) : (
+        <EmptyState
+          icon={ShieldCheck}
+          title="Admin access required"
+          text="This workspace is only available to FoodiezX administrators."
+          action={{ href: "/", label: "Back to FoodiezX" }}
+        />
+      )}
+    </RequireAuth>
   )
 }

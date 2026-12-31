@@ -1,6 +1,5 @@
-"use client"
 import { InfoPage } from "../../InfoPage"
-import { Link } from "react-router-dom"
+import Link from "next/link"
 
 const sections = [
   {
@@ -54,8 +53,8 @@ export function Privacy() {
         </div>
       ))}
       <p>
-        See also our <Link to="/terms">Terms of Service</Link> and{" "}
-        <Link to="/cookie">Cookie Policy</Link>.
+        See also our <Link href="/terms">Terms of Service</Link> and{" "}
+        <Link href="/cookie">Cookie Policy</Link>.
       </p>
     </InfoPage>
   )

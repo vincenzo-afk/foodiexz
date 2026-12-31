@@ -1,133 +1,73 @@
 "use client"
+
 import { useEffect, useState } from "react"
-import { Tag, Copy, Check, Gift, Truck, Percent, IndianRupee } from "lucide-react"
-import { api } from "../../lib/api"
-import { Button } from "../ui/button"
-import { Badge } from "../ui/badge"
+import { Check, Copy, Gift, IndianRupee, Percent, Truck } from "lucide-react"
 import { toast } from "sonner"
-import { useNavigate } from "react-router-dom"
+import { api } from "@/lib/api"
+import type { DbOffer } from "@/lib/db"
+import { PageTitle } from "../InfoPage"
+import { EmptyState, Skeleton } from "../States"
+import { Badge } from "../ui/badge"
+import { Button } from "../ui/button"
 
-interface Offer {
-  id: string
-  code: string
-  description: string
-  minOrder: number
-  maxDiscount: number
-  discountPercent: number | null
-  validTill: string
-  type?: string
-  canApply?: boolean
-  discountAmount?: number
-  expired?: boolean
-}
-
-const typeMeta: Record<string, { icon: any; label: string; tone: string }> = {
-  percent: { icon: Percent, label: "Percentage off", tone: "bg-primary/10 text-primary border-primary/20" },
-  "free-delivery": { icon: Truck, label: "Free delivery", tone: "bg-accent/15 text-accent-foreground/80 border-accent/30" },
-  flat: { icon: IndianRupee, label: "Flat discount", tone: "bg-secondary text-secondary-foreground border-border" },
-}
-
-function offerMeta(o: Offer) {
-  if (o.type === "free-delivery") return typeMeta["free-delivery"]
-  if (o.discountPercent) return typeMeta.percent
-  return typeMeta.flat
+const kinds = {
+  percent: { icon: Percent, label: "Percentage off" },
+  "free-delivery": { icon: Truck, label: "Free delivery" },
+  flat: { icon: IndianRupee, label: "Flat discount" },
 }
 
 export function Offers() {
-  const navigate = useNavigate()
-  const [offers, setOffers] = useState<Offer[]>([])
-  const [loading, setLoading] = useState(true)
-  const [copied, setCopied] = useState<string | null>(null)
+  const [offers, setOffers] = useState<(DbOffer & { expired: boolean })[] | null>(null)
+  const [copied, setCopied] = useState("")
 
   useEffect(() => {
-    api.getOffers().then((data) => {
-      setOffers(Array.isArray(data) ? data : [])
-      setLoading(false)
-    })
+    api.getOffers().then(setOffers).catch(() => setOffers([]))
   }, [])
 
-  const copyCode = (code: string) => {
-    navigator.clipboard.writeText(code).then(() => {
+  const copy = async (code: string) => {
+    try {
+      await navigator.clipboard.writeText(code)
       setCopied(code)
-      toast.success(`Code ${code} copied — apply it at checkout`)
-      setTimeout(() => setCopied(null), 2000)
-    })
+      toast.success(`Code ${code} copied. Apply it at checkout.`)
+    } catch {
+      toast.error("Could not copy the code")
+    }
   }
 
+  if (offers?.length === 0) {
+    return <EmptyState icon={Gift} title="No offers available right now" text="Check back soon for new deals." />
+  }
   return (
-    <div className="max-w-2xl mx-auto px-4 py-10">
-      <h1 className="text-3xl font-bold mb-1 flex items-center gap-2">
-        <Tag className="w-6 h-6 text-primary" />
-        Offers & Coupons
-      </h1>
-      <p className="text-muted-foreground mb-8 ml-8">
-        Real deals, no gimmicks. Apply a code at checkout and the discount is deducted instantly.
-      </p>
-
-      {loading ? (
-        <div className="h-8 w-8 border-4 border-primary border-t-transparent rounded-full animate-spin mx-auto" />
-      ) : offers.length === 0 ? (
-        <div className="text-center border border-border rounded-xl p-12">
-          <Gift className="w-12 h-12 mx-auto mb-4 text-muted-foreground opacity-50" />
-          <p className="font-semibold">No offers available right now</p>
-          <p className="text-sm text-muted-foreground mt-1">Check back soon — new deals land every week.</p>
-        </div>
+    <div className="mx-auto max-w-2xl px-4 py-10">
+      <PageTitle>Offers & coupons</PageTitle>
+      <p className="mt-1 mb-8 text-muted-foreground">Apply a code at checkout and the discount is deducted instantly.</p>
+      {!offers ? (
+        <Skeleton />
       ) : (
-        <div className="space-y-4">
+        <div className="stagger space-y-4">
           {offers.map((o) => {
-            const meta = offerMeta(o)
-            const Icon = meta.icon
+            const { icon: Icon, label } = kinds[o.type as keyof typeof kinds] ?? kinds.flat
             return (
-              <div
-                key={o.id || o.code}
-                className="border border-border rounded-xl p-5 flex flex-col sm:flex-row sm:items-center gap-4 bg-card hover:shadow-sm transition-shadow"
-              >
-                <div className="flex items-center gap-3 flex-1 min-w-0">
-                  <div className={`w-11 h-11 rounded-lg border flex items-center justify-center shrink-0 ${meta.tone}`}>
-                    <Icon className="w-5 h-5" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-bold tracking-wide">{o.code}</span>
-                      <Badge variant="outline" className="text-[10px] uppercase">{o.expired ? "Expired" : meta.label}</Badge>
-                    </div>
-                    <p className="text-sm text-muted-foreground mt-0.5">{o.description}</p>
-                    <p className="text-xs text-muted-foreground mt-1">
-                      Min order ₹{o.minOrder}{o.expired ? " · No longer available" : ""}
-                      {o.validTill
-                        ? ` · Valid till ${new Date(o.validTill).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}`
-                        : ""}
-                    </p>
-                  </div>
+              <article key={o.id} className="flex flex-col gap-4 rounded-xl border border-border bg-card p-5 sm:flex-row sm:items-center">
+                <div className="flex size-11 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                  <Icon className="size-5" aria-hidden />
                 </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="shrink-0"
-                  onClick={() => copyCode(o.code)}
-                  disabled={o.expired}
-                >
-                  {copied === o.code ? (
-                    <>
-                      <Check className="w-4 h-4" /> Copied
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-4 h-4" /> Copy code
-                    </>
-                  )}
+                <div className="flex-1">
+                  <h2 className="flex flex-wrap items-center gap-2 font-bold">
+                    {o.code} <Badge variant="outline">{o.expired ? "Expired" : label}</Badge>
+                  </h2>
+                  <p className="text-sm text-muted-foreground">{o.description}</p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Min order ₹{o.minOrder} · Valid till{" "}
+                    {new Date(o.validTill).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+                  </p>
+                </div>
+                <Button variant="outline" size="sm" onClick={() => void copy(o.code)} disabled={o.expired}>
+                  {copied === o.code ? <Check /> : <Copy />} {copied === o.code ? "Copied" : "Copy code"}
                 </Button>
-              </div>
+              </article>
             )
           })}
-          <div className="border border-border rounded-xl p-5 bg-muted/40 flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
-            <p className="text-sm text-muted-foreground">
-              Have a code in hand? Apply it at checkout or use it directly from your cart.
-            </p>
-            <Button variant="ghost" size="sm" onClick={() => navigate("/checkout")}>
-              Go to checkout
-            </Button>
-          </div>
         </div>
       )}
     </div>

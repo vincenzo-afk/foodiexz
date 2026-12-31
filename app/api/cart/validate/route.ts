@@ -1,9 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server"
 import { db } from "@/lib/db"
 import { cartValidationSchema } from "@/lib/featureValidation"
+import { calculateBill } from "@/lib/pricing"
 
 export async function POST(req: NextRequest) {
-  const parsed = cartValidationSchema.safeParse(await req.json())
+  const parsed = cartValidationSchema.safeParse(await req.json().catch(() => null))
   if (!parsed.success) return NextResponse.json({ error: "Invalid cart payload" }, { status: 400 })
   const { restaurantId, items } = parsed.data
   const restaurant = db.getRestaurantById(restaurantId)
@@ -24,7 +25,7 @@ export async function POST(req: NextRequest) {
     restaurant: { id: restaurant.id, name: restaurant.name, isOpen: restaurant.isOpen },
     items: validatedItems,
     subtotal,
-    deliveryFee: subtotal >= 199 ? 0 : 25,
+    deliveryFee: calculateBill({ subtotal }).deliveryFee,
     changes: restaurant.isOpen ? changes : [...changes, { dishId: restaurantId, reason: "restaurant_closed" }],
     checkedAt: new Date().toISOString(),
     expiresAt: new Date(Date.now() + 60_000).toISOString(),

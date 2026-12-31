@@ -1,6 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server"
 import { db } from "@/lib/db"
 import { requireAuth } from "@/lib/auth"
+import { notify } from "@/lib/orders"
+import { calculateBill } from "@/lib/pricing"
 import { scheduledOrderSchema } from "@/lib/featureValidation"
 
 export async function GET(req: NextRequest) {
@@ -12,7 +14,7 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const auth = await requireAuth(req)
   if (auth instanceof NextResponse) return auth
-  const parsed = scheduledOrderSchema.safeParse(await req.json())
+  const parsed = scheduledOrderSchema.safeParse(await req.json().catch(() => null))
   if (!parsed.success) return NextResponse.json({ error: "Invalid scheduled order payload" }, { status: 400 })
 
   const { restaurantId, items, total, paymentMethod, deliveryAddress, scheduledFor, timezone } = parsed.data
@@ -26,11 +28,18 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Choose a delivery time at least 15 minutes from now" }, { status: 400 })
   }
 
-  const persistedItems = items.map((item) => {
+  const persistedItems = []
+  for (const item of items) {
     const dish = db.getDishById(item.dishId)
-    if (!dish || dish.restaurantId !== restaurantId) throw new Error(`Dish ${item.dishId} is unavailable`)
-    return { id: `SITEM-${Date.now()}-${Math.random()}`, orderId: "", dishId: dish.id, name: dish.name, price: dish.price, quantity: item.quantity, isVeg: dish.isVeg, image: dish.image }
-  })
+    if (!dish || dish.restaurantId !== restaurantId) {
+      return NextResponse.json({ error: `${item.name} is not available from ${restaurant.name}` }, { status: 409 })
+    }
+    persistedItems.push({ id: `SITEM-${crypto.randomUUID()}`, orderId: "", dishId: dish.id, name: dish.name, price: dish.price, quantity: item.quantity, isVeg: dish.isVeg, image: dish.image })
+  }
+  const bill = calculateBill({ subtotal: persistedItems.reduce((sum, item) => sum + item.price * item.quantity, 0) })
+  if (Math.abs(bill.total - total) > 1) {
+    return NextResponse.json({ error: "Cart totals changed. Please review the updated total.", expected: bill }, { status: 409 })
+  }
   const cutoffAt = new Date(scheduledAt - 15 * 60 * 1000).toISOString()
   const order = db.createScheduledOrder({
     id: `SCH-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -38,7 +47,7 @@ export async function POST(req: NextRequest) {
     restaurantId,
     restaurantName: restaurant.name,
     items: persistedItems,
-    total,
+    total: bill.total,
     paymentMethod,
     deliveryAddress: JSON.stringify(deliveryAddress),
     scheduledFor: new Date(scheduledAt).toISOString(),
@@ -48,17 +57,12 @@ export async function POST(req: NextRequest) {
     createdAt: new Date(now).toISOString(),
     updatedAt: new Date(now).toISOString(),
   })
-  db.createNotification({
-    id: `N-${Date.now()}-${Math.random()}`,
-    userId: auth.userId,
+  notify(auth.userId, {
     title: "Scheduled order created",
-    message: `${restaurant.name} is booked for ${new Date(scheduledAt).toLocaleString()}.`,
+    message: `${restaurant.name} is booked for ${new Date(scheduledAt).toLocaleString("en-IN", { timeZone: timezone })}.`,
     type: "success",
     link: "/scheduled-orders",
     eventKey: `scheduled-created:${order.id}`,
-    read: false,
-    deliveryStatus: "in-app",
-    createdAt: new Date().toISOString(),
   })
   return NextResponse.json(order, { status: 201 })
 }

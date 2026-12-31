@@ -6,6 +6,7 @@ import { Button } from "../../ui/button"
 import { Input } from "../../ui/input"
 import { Textarea } from "../../ui/textarea"
 import { toast } from "sonner"
+import { api, errorMessage } from "@/lib/api"
 
 export function Contact() {
   const [name, setName] = useState("")
@@ -21,19 +22,11 @@ export function Contact() {
     }
     setSending(true)
     try {
-      const res = await fetch("/api/contact", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, email, message }),
-      })
-      if (res.ok) {
-        toast.success("Message sent! We'll reply within 24 hours.")
-        setName(""); setEmail(""); setMessage("")
-      } else {
-        toast.error("Something went wrong. Please try again.")
-      }
-    } catch {
-      toast.error("Network error. Please try again.")
+      await api.sendContact({ name, email, message })
+      toast.success("Message sent! We'll reply within 24 hours.")
+      setName(""); setEmail(""); setMessage("")
+    } catch (error) {
+      toast.error(errorMessage(error, "Could not send your message"))
     } finally {
       setSending(false)
     }
@@ -46,7 +39,7 @@ export function Contact() {
           <Mail className="w-5 h-5 text-primary shrink-0 mt-0.5" />
           <div>
             <p className="font-semibold">Email</p>
-            <p className="text-sm text-muted-foreground">careers@foodiezx.com</p>
+            <p className="text-sm text-muted-foreground">support@foodiezx.com</p>
           </div>
         </div>
         <div className="border border-border rounded-lg p-4 flex gap-3">
@@ -66,9 +59,9 @@ export function Contact() {
       </div>
       <h2>Send us a message</h2>
       <form onSubmit={submit} className="space-y-3">
-        <Input placeholder="Your name" value={name} onChange={(e) => setName(e.target.value)} />
-        <Input placeholder="Your email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-        <Textarea placeholder="How can we help?" rows={5} value={message} onChange={(e) => setMessage(e.target.value)} />
+        <Input aria-label="Your name" required minLength={2} placeholder="Your name" value={name} onChange={(e) => setName(e.target.value)} />
+        <Input aria-label="Your email" required placeholder="Your email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+        <Textarea aria-label="Message" required minLength={10} placeholder="How can we help?" rows={5} value={message} onChange={(e) => setMessage(e.target.value)} />
         <Button type="submit" disabled={sending}>{sending ? "Sending..." : "Send message"}</Button>
       </form>
     </InfoPage>

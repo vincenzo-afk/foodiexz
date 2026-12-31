@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server"
 import { db } from "@/lib/db"
 import { requireAuth } from "@/lib/auth"
+import { notify } from "@/lib/orders"
 import { z } from "zod"
 
 const updateSchema = z.object({
@@ -35,8 +36,9 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   const { id } = await params
   const order = db.getScheduledOrdersByUser(auth.userId).find((item) => item.id === id)
   if (!order) return NextResponse.json({ error: "Scheduled order not found" }, { status: 404 })
+  if (order.status !== "scheduled") return NextResponse.json({ error: "This scheduled order cannot be cancelled" }, { status: 409 })
   if (Date.now() >= new Date(order.cutoffAt).getTime()) return NextResponse.json({ error: "The cancellation window has closed" }, { status: 409 })
   db.updateScheduledOrder(id, { status: "cancelled" })
-  db.createNotification({ id: `N-${Date.now()}-${Math.random()}`, userId: auth.userId, title: "Scheduled order cancelled", message: `${order.restaurantName} scheduled order was cancelled.`, type: "info", link: "/scheduled-orders", eventKey: `scheduled-cancelled:${id}`, read: false, deliveryStatus: "in-app", createdAt: new Date().toISOString() })
+  notify(auth.userId, { title: "Scheduled order cancelled", message: `${order.restaurantName} scheduled order was cancelled.`, type: "info", link: "/scheduled-orders", eventKey: `scheduled-cancelled:${id}` })
   return NextResponse.json({ success: true })
 }

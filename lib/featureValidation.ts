@@ -17,7 +17,14 @@ export const scheduledOrderSchema = z.object({
   paymentMethod: z.enum(["cod", "wallet", "card", "upi"]),
   deliveryAddress: deliveryAddressSchema,
   scheduledFor: z.string().datetime({ offset: true }),
-  timezone: z.string().trim().min(1).max(64),
+  timezone: z.string().trim().min(1).max(64).refine((zone) => {
+    try {
+      new Intl.DateTimeFormat("en", { timeZone: zone })
+      return true
+    } catch {
+      return false
+    }
+  }, "Unknown timezone"),
 })
 
 export const cartValidationSchema = z.object({

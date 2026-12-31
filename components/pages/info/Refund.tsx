@@ -1,6 +1,5 @@
-"use client"
 import { InfoPage } from "../../InfoPage"
-import { Link } from "react-router-dom"
+import Link from "next/link"
 
 export function Refund() {
   return (
@@ -40,16 +39,16 @@ export function Refund() {
 
       <h2>5. How to request a refund</h2>
       <p>
-        Open <Link to="/orders">your order</Link>, tap "Report an issue", choose the affected
+        Open <Link href="/orders">your order</Link>, tap "Report an issue", choose the affected
         items and submit. You can also raise a request through the{" "}
-        <Link to="/contact">contact form</Link> — include your order number, the items affected
+        <Link href="/contact">contact form</Link> — include your order number, the items affected
         and, where helpful, a photo. Our team reviews every request and responds within one
         business day.
       </p>
 
       <p>
-        Questions? Visit the <Link to="/help">help center</Link> or{" "}
-        <Link to="/contact">contact us</Link>.
+        Questions? Visit the <Link href="/help">help center</Link> or{" "}
+        <Link href="/contact">contact us</Link>.
       </p>
     </InfoPage>
   )

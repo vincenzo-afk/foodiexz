@@ -1,28 +1,34 @@
 "use client"
+
 import { useEffect, useRef, useState } from "react"
-import { Link, useParams } from "react-router-dom"
 import dynamic from "next/dynamic"
-import { CheckCircle2, Circle, Timer, Bike, Home, ArrowLeft, Navigation, MapPin, Copy } from "lucide-react"
+import Link from "next/link"
+import { Bike, Check, Copy, Home, MapPin, Timer } from "lucide-react"
 import { toast } from "sonner"
-import { api } from "../../lib/api"
-import { Button } from "../ui/button"
+import { api, ApiError } from "@/lib/api"
 import { Confetti } from "../Confetti"
+import { PageTitle } from "../InfoPage"
+import { EmptyState, RequireAuth, Skeleton } from "../States"
+import { Button } from "../ui/button"
 
-// SSR-hostile Leaflet map — never rendered on the server.
-const OrderMap = dynamic(() => import("../Map").then((m) => m.Map), { ssr: false })
+const OrderMap = dynamic(() => import("../OrderMap"), {
+  ssr: false,
+  loading: () => <div className="h-80 animate-pulse rounded-xl bg-muted sm:h-96" />,
+})
 
-interface TrackingSnapshot {
+const POLL_MS = 5000
+
+type Point = { lat: number; lng: number }
+interface Tracking {
   orderId: string
-  status: string
-  statusHistory: { status: string; at: number }[]
-  restaurant: { name: string; lat: number; lng: number; address: string }
-  delivery: { address: string; lat: number; lng: number }
-  rider: { lat: number; lng: number } | null
+  status: "preparing" | "on-the-way" | "delivered" | "cancelled"
+  restaurant: Partial<Point> & { name: string }
+  delivery: Partial<Point> & { address: string }
+  rider: Point | null
+  route: Point[] | null
   progress: number
   distanceKm: number
   etaMinutes: number
-  route: { lat: number; lng: number }[] | null
-  createdAt: string
 }
 
 const steps = [
@@ -31,220 +37,191 @@ const steps = [
   { key: "delivered", label: "Delivered", icon: Home, sub: "Enjoy your meal!" },
 ]
 
-function ETA_ring({ progress, eta }: { progress: number; eta: number }) {
-  const r = 26
-  const c = 2 * Math.PI * r
+const toPoint = ({ lat, lng }: Partial<Point>): Point | null => (lat != null && lng != null ? { lat, lng } : null)
+
+function EtaRing({ progress, eta }: { progress: number; eta: number }) {
   return (
-    <div className="relative h-20 w-20 shrink-0">
-      <svg viewBox="0 0 64 64" className="h-20 w-20 -rotate-90">
-        <circle cx="32" cy="32" r={r} fill="none" stroke="var(--muted)" strokeWidth="5" />
+    <div className="relative size-20 shrink-0">
+      <svg viewBox="0 0 64 64" className="size-full -rotate-90" fill="none" strokeWidth="5" aria-hidden>
+        <circle cx="32" cy="32" r="26" className="stroke-muted" />
         <circle
           cx="32"
           cy="32"
-          r={r}
-          fill="none"
-          stroke="var(--primary)"
-          strokeWidth="5"
+          r="26"
+          pathLength={1}
+          strokeDasharray={1}
+          strokeDashoffset={1 - progress}
           strokeLinecap="round"
-          strokeDasharray={c}
-          strokeDashoffset={c * (1 - progress)}
-          className="transition-all duration-500"
+          className="stroke-primary transition-[stroke-dashoffset] duration-1000 ease-linear"
         />
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <span className="text-sm font-bold leading-none">{eta} min</span>
+        <span className="text-sm font-bold">{eta} min</span>
         <span className="text-[10px] text-muted-foreground">ETA</span>
       </div>
     </div>
   )
 }
 
-export function OrderTracking() {
-  const { id } = useParams<{ id: string }>()
-  const [tracking, setTracking] = useState<TrackingSnapshot | null>(null)
-  const [order, setOrder] = useState<any>(null)
-  const [loading, setLoading] = useState(true)
-  const [showConfetti, setShowConfetti] = useState(false)
-  const pollingRef = useRef<ReturnType<typeof setInterval> | null>(null)
+function Tracker({ id }: { id: string }) {
+  const [tracking, setTracking] = useState<Tracking | null>(null)
+  const [error, setError] = useState<"missing" | "offline" | null>(null)
+  const [celebrate, setCelebrate] = useState(false)
+  const lastStatus = useRef<string | null>(null)
 
   useEffect(() => {
-    if (!id) return
+    if (new URLSearchParams(location.search).has("placed")) {
+      setCelebrate(true)
+      // So a refresh or shared link doesn't replay the celebration.
+      window.history.replaceState(null, "", location.pathname)
+    }
+  }, [])
 
-    const refresh = () => {
-      api.getOrderTracking(id).then((data: any) => {
-        if (data && !data.error) {
-          setTracking(data)
-          setOrder((prev: any) => prev)
-          if (data.status === "delivered") {
-            setShowConfetti(true)
-            if (pollingRef.current) clearInterval(pollingRef.current)
-          }
-        }
-        setLoading(false)
-      })
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let active = true
+
+    const poll = async () => {
+      clearTimeout(timer)
+      let done = false
+      try {
+        const data: Tracking = await api.getOrderTracking(id)
+        if (!active) return
+        // Celebrate a delivery only when it happens in front of the customer.
+        if (data.status === "delivered" && lastStatus.current && lastStatus.current !== "delivered") setCelebrate(true)
+        lastStatus.current = data.status
+        setTracking(data)
+        setError(null)
+        done = data.status === "delivered" || data.status === "cancelled"
+      } catch (err) {
+        if (!active) return
+        done = err instanceof ApiError && err.status === 404
+        setError(done ? "missing" : "offline")
+      }
+      // Scheduled after each response, so slow requests never pile up; paused in background tabs.
+      if (!done && !document.hidden) timer = setTimeout(poll, POLL_MS)
+    }
+    const onVisible = () => {
+      if (!document.hidden && lastStatus.current !== "delivered" && lastStatus.current !== "cancelled") void poll()
     }
 
-    refresh()
-    pollingRef.current = setInterval(refresh, 5000)
+    void poll()
+    document.addEventListener("visibilitychange", onVisible)
     return () => {
-      if (pollingRef.current) clearInterval(pollingRef.current)
+      active = false
+      clearTimeout(timer)
+      document.removeEventListener("visibilitychange", onVisible)
     }
   }, [id])
 
-  if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="h-8 w-8 border-4 border-primary border-t-transparent rounded-full animate-spin" />
-      </div>
-    )
+  if (error === "missing") {
+    return <EmptyState icon={MapPin} title="Order not found" text="We couldn't find this order." action={{ href: "/orders", label: "View all orders" }} />
   }
 
-  if (!tracking) {
-    return (
-      <div className="max-w-2xl mx-auto px-4 py-16 text-center">
-        <MapPin className="w-12 h-12 mx-auto mb-4 text-muted-foreground opacity-50" />
-        <h1 className="text-2xl font-bold mb-2">Order not found</h1>
-        <p className="text-muted-foreground mb-6">We couldn't find this order.</p>
-        <Button asChild>
-          <Link to="/orders">View all orders</Link>
-        </Button>
-      </div>
-    )
-  }
-
-  const currentIdx = steps.findIndex((s) => s.key === tracking.status)
-  const isCancelled = tracking.status === "cancelled"
-
-  const copyOrderId = async () => {
+  const copyId = async () => {
     try {
-      await navigator.clipboard.writeText(tracking.orderId)
-      toast.success("Order ID copied to clipboard")
+      await navigator.clipboard.writeText(id)
+      toast.success("Order ID copied")
     } catch {
-      toast.error("Could not copy — please copy it manually")
+      toast.error("Could not copy the order ID")
     }
   }
 
-  return (
-    <div className="max-w-3xl mx-auto px-4 py-8">
-      {showConfetti && <Confetti />}
-      <h1 className="text-2xl font-bold mb-1 flex items-center gap-2">
-        <Link to="/orders" className="p-1 hover:bg-muted rounded-full transition-colors">
-          <ArrowLeft className="w-5 h-5" />
-        </Link>
-        Order Tracking
-      </h1>
-      <p className="text-sm text-muted-foreground mb-6 flex items-center gap-2">
-        Order #{tracking.orderId}
-        <button
-          onClick={copyOrderId}
-          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-border bg-card text-xs font-medium text-muted-foreground hover:text-primary hover:border-primary/50 transition-colors"
-          aria-label="Copy order ID"
-        >
-          <Copy className="w-3 h-3" /> Copy
-        </button>
-      </p>
+  const current = steps.findIndex((s) => s.key === tracking?.status)
+  const delivered = tracking?.status === "delivered"
 
-      {isCancelled ? (
-        <div className="bg-destructive/10 border border-destructive/30 rounded-xl p-8 text-center">
-          <MapPin className="w-12 h-12 mx-auto mb-3 text-destructive" />
-          <h2 className="text-xl font-bold mb-2">Order Cancelled</h2>
-          <p className="text-muted-foreground mb-6">This order was cancelled.</p>
+  return (
+    <div className="mx-auto max-w-3xl space-y-6 px-4 py-8">
+      {celebrate && <Confetti />}
+      <div>
+        <PageTitle back="/orders">Order tracking</PageTitle>
+        <p className="mt-1 flex items-center gap-2 text-sm text-muted-foreground">
+          #{id}
+          <button type="button" onClick={() => void copyId()} aria-label="Copy order ID" className="press rounded p-1 hover:text-primary">
+            <Copy className="size-3.5" />
+          </button>
+        </p>
+      </div>
+      {error === "offline" && (
+        <p role="status" className="rounded-lg bg-amber-50 px-4 py-2 text-sm text-amber-900">
+          Connection lost. Retrying...
+        </p>
+      )}
+
+      {!tracking ? (
+        <Skeleton className="h-40" />
+      ) : tracking.status === "cancelled" ? (
+        <div className="rounded-xl border border-destructive/30 bg-destructive/10 p-8 text-center">
+          <h2 className="mb-2 text-xl font-bold">Order cancelled</h2>
+          <p className="mb-6 text-muted-foreground">This order was cancelled.</p>
           <Button asChild>
-            <Link to="/">Order something else</Link>
+            <Link href="/">Order something else</Link>
           </Button>
         </div>
       ) : (
         <>
-          {/* Live map */}
-          <div className="mb-6">
-            <OrderMap
-              data={{
-                route: tracking.route,
-                restaurant: tracking.restaurant
-                  ? { lat: tracking.restaurant.lat, lng: tracking.restaurant.lng, name: tracking.restaurant.name }
-                  : null,
-                delivery: tracking.delivery
-                  ? { lat: tracking.delivery.lat, lng: tracking.delivery.lng, address: tracking.delivery.address }
-                  : null,
-                rider: tracking.rider,
-                status: tracking.status,
-              }}
-            />
-          </div>
+          <OrderMap
+            restaurant={toPoint(tracking.restaurant)}
+            delivery={toPoint(tracking.delivery)}
+            route={tracking.route}
+            rider={delivered ? null : tracking.rider}
+          />
 
-          {/* ETA + progress strip */}
-          <div className="bg-card border border-border rounded-xl p-5 mb-6 flex items-center justify-between gap-4">
-            <div className="flex items-center gap-4">
-              <ETA_ring progress={tracking.progress} eta={tracking.etaMinutes} />
-              <div>
-                <p className="font-semibold flex items-center gap-1.5">
-                  <Navigation className="w-4 h-4 text-primary" />
-                  {tracking.status === "on-the-way"
-                    ? "Rider is on the way"
-                    : tracking.status === "delivered"
-                      ? "Order delivered"
-                      : "Restaurant is preparing"}
-                </p>
-                <p className="text-sm text-muted-foreground">
-                  {Math.round(tracking.progress * 100)}% of the journey complete •{" "}
-                  {tracking.distanceKm} km to cover
-                </p>
-              </div>
+          <div className="flex items-center gap-4 rounded-xl border border-border bg-card p-5">
+            <EtaRing progress={delivered ? 1 : tracking.progress} eta={tracking.etaMinutes} />
+            <div aria-live="polite">
+              <p className="font-semibold">{delivered ? "Order delivered" : steps[current].label}</p>
+              <p className="text-sm text-muted-foreground">
+                {tracking.restaurant.name} to {tracking.delivery.address}
+              </p>
+              <p className="text-sm text-muted-foreground">{tracking.distanceKm} km trip</p>
             </div>
-            <span className="hidden sm:inline-block px-3 py-1 rounded-full text-xs font-medium bg-accent/15 text-accent-foreground">
-              Live tracking
-            </span>
           </div>
 
-          {/* Progress timeline */}
-          <div className="bg-card border border-border rounded-xl p-6 mb-6">
-            <div className="space-y-6">
-              {steps.map((step, idx) => {
-                const Icon = step.icon
-                const done = idx < currentIdx || tracking.status === step.key
-                const active = idx === currentIdx
-                return (
-                  <div key={step.key} className="flex gap-4">
-                    <div className="flex flex-col items-center">
-                      <div
-                        className={`p-2 rounded-full border-2 ${
-                          done
-                            ? active
-                              ? "border-primary bg-primary/10 text-primary"
-                              : "border-green-500 bg-green-500 text-white"
+          <ol className="rounded-xl border border-border bg-card p-6">
+            {steps.map(({ key, label, icon: Icon, sub }, i) => {
+              const done = i < current || delivered
+              const reached = i <= current
+              return (
+                <li key={key} aria-current={i === current ? "step" : undefined} className="flex gap-4">
+                  <div className="flex flex-col items-center">
+                    <span
+                      className={`rounded-full border-2 p-2 transition-colors duration-500 ${
+                        done
+                          ? "border-emerald-600 bg-emerald-600 text-white"
+                          : reached
+                            ? "border-primary bg-primary/10 text-primary"
                             : "border-border text-muted-foreground"
-                        }`}
-                      >
-                        {done && !active ? <CheckCircle2 className="w-5 h-5" /> : <Icon className="w-5 h-5" />}
-                      </div>
-                      {idx < steps.length - 1 && (
-                        <div
-                          className={`w-0.5 h-10 ${idx < currentIdx ? "bg-green-500" : "bg-border"}`}
+                      }`}
+                    >
+                      {done ? <Check className="size-5 animate-pop" aria-hidden /> : <Icon className="size-5" aria-hidden />}
+                    </span>
+                    {i < steps.length - 1 && (
+                      <span className="relative h-10 w-0.5 bg-border">
+                        <span
+                          className={`absolute inset-0 origin-top bg-emerald-600 transition-transform duration-700 ease-out-soft ${i < current ? "" : "scale-y-0"}`}
                         />
-                      )}
-                    </div>
-                    <div className="pt-1">
-                      <h3 className={`font-semibold ${done ? "text-foreground" : "text-muted-foreground"}`}>
-                        {step.label}
-                      </h3>
-                      <p className="text-sm text-muted-foreground">{step.sub}</p>
-                    </div>
+                      </span>
+                    )}
                   </div>
-                )
-              })}
-            </div>
-          </div>
-
-          <div className="mt-6 text-center">
-            <p className="text-sm text-muted-foreground mb-3">
-              Your rider's location refreshes automatically every 5 seconds.
-            </p>
-            <Button variant="outline" asChild>
-              <Link to="/orders">Back to Orders</Link>
-            </Button>
-          </div>
+                  <div className={`pt-1 ${reached ? "" : "text-muted-foreground"}`}>
+                    <p className="font-semibold">{label}</p>
+                    <p className="text-sm text-muted-foreground">{sub}</p>
+                  </div>
+                </li>
+              )
+            })}
+          </ol>
         </>
       )}
     </div>
+  )
+}
+
+export function OrderTracking({ id }: { id: string }) {
+  return (
+    <RequireAuth icon={MapPin} text="Sign in to track this order.">
+      <Tracker key={id} id={id} />
+    </RequireAuth>
   )
 }

@@ -1,146 +1,127 @@
 import { NextResponse, type NextRequest } from "next/server"
-import { db } from "@/lib/db"
+import { db, haversine } from "@/lib/db"
 import { requireAuth } from "@/lib/auth"
-import { haversine } from "@/lib/db"
-import { deductWallet } from "@/app/api/wallet/route"
+import { notify, syncOrderStatus } from "@/lib/orders"
+import { calculateBill, couponDiscount } from "@/lib/pricing"
 import { createOrderSchema, validationError } from "@/lib/validation"
+import { debitWallet } from "@/lib/wallet"
 
-export async function POST(req: Request) {
-  const auth = await requireAuth(req as any)
+export async function POST(req: NextRequest) {
+  const auth = await requireAuth(req)
   if (auth instanceof NextResponse) return auth
 
-  try {
-    const body = await req.json()
-    const parsed = createOrderSchema.safeParse({
-      ...body,
-      idempotencyKey: req.headers.get("Idempotency-Key") || body?.idempotencyKey,
-    })
-    if (!parsed.success) {
-      return NextResponse.json({ error: validationError(parsed.error) }, { status: 400 })
-    }
+  const body = await req.json().catch(() => null)
+  const parsed = createOrderSchema.safeParse({
+    ...body,
+    idempotencyKey: req.headers.get("Idempotency-Key") || body?.idempotencyKey,
+  })
+  if (!parsed.success) return NextResponse.json({ error: validationError(parsed.error) }, { status: 400 })
 
-    const { restaurantId, restaurantName, total, paymentMethod, deliveryAddress, items, tip, deliveryNote, couponCode, idempotencyKey } = parsed.data
-    const restaurant = db.getRestaurantById(restaurantId)
-    if (!restaurant) return NextResponse.json({ error: "Restaurant not found" }, { status: 404 })
+  const { restaurantId, total, paymentMethod, deliveryAddress, items, tip, deliveryNote, couponCode, idempotencyKey } = parsed.data
+  const user = db.getUserById(auth.userId)
+  if (!user) return NextResponse.json({ error: "Session expired" }, { status: 401 })
 
-    if (idempotencyKey) {
-      const existingOrder = db.getOrderByIdempotencyKey(auth.userId, idempotencyKey)
-      if (existingOrder) return NextResponse.json({ orderId: existingOrder.id, duplicate: true })
-    }
-
-    const persistedItems = items.map((item) => {
-      const dish = db.getDishById(item.dishId)
-      if (!dish || dish.restaurantId !== restaurantId) {
-        throw new Error(`Dish ${item.dishId} is not available from this restaurant`)
-      }
-      return {
-        orderId: "",
-        dishId: dish.id,
-        name: dish.name,
-        price: dish.price,
-        quantity: item.quantity,
-        isVeg: dish.isVeg,
-        image: dish.image,
-      }
-    })
-
-    const subtotal = persistedItems.reduce((sum, item) => sum + item.price * item.quantity, 0)
-    const deliveryFee = subtotal >= 199 ? 0 : 25
-    const taxes = Math.round(subtotal * 0.05)
-    let discount = 0
-    if (couponCode) {
-      const offer = db.getOffers().find((item) => item.code.toUpperCase() === couponCode.toUpperCase())
-      if (!offer || (offer.validTill && new Date(`${offer.validTill}T23:59:59.999Z`).getTime() < Date.now()) || subtotal < offer.minOrder) {
-        return NextResponse.json({ error: "The applied coupon is no longer valid" }, { status: 409 })
-      }
-      discount = offer.discountPercent ? Math.min((subtotal * offer.discountPercent) / 100, offer.maxDiscount) : offer.maxDiscount
-    }
-    const expectedTotal = Math.max(subtotal + deliveryFee + taxes - discount + (tip || 0), 0)
-    if (Math.abs(expectedTotal - total) > 1) {
-      return NextResponse.json({ error: "Cart totals changed. Please review the updated total.", expectedTotal, subtotal, deliveryFee, taxes, discount }, { status: 409 })
-    }
-
-    const user = db.getUserById(auth.userId)
-    if (!user) return NextResponse.json({ error: "User not found" }, { status: 404 })
-    if (paymentMethod === "wallet") {
-      const debited = deductWallet(user.id, total, `Order payment: ${restaurantName}`)
-      if (!debited.success) {
-        return NextResponse.json(
-          { error: "Insufficient wallet balance. Please top up or choose another payment method." },
-          { status: 402 },
-        )
-      }
-    }
-
-    const orderId = "ORD" + Date.now() + Math.random().toString(36).slice(2, 7)
-    const addr = deliveryAddress
-    const now = Date.now()
-    db.createOrder(
-      {
-        id: orderId,
-        userId: auth.userId,
-        restaurantId,
-        restaurantName: restaurant.name,
-        total,
-        paymentMethod,
-        deliveryAddress: JSON.stringify(addr),
-        deliveryLat: addr.lat ?? undefined,
-        deliveryLng: addr.lng ?? undefined,
-        restaurantLat: restaurant.lat,
-        restaurantLng: restaurant.lng,
-        status: "preparing",
-        statusHistory: [{ status: "preparing", at: now }],
-        createdAt: new Date(now).toISOString(),
-        tip,
-        deliveryNote: deliveryNote || null,
-        idempotencyKey,
-      },
-      persistedItems.map((item) => ({ ...item, orderId })),
-    )
-    db.createNotification({ id: `N-${Date.now()}-${Math.random()}`, userId: auth.userId, title: "Order placed successfully", message: `${restaurant.name} is preparing your order.`, type: "order", link: `/order/${orderId}`, eventKey: `order-created:${orderId}`, read: false, deliveryStatus: "in-app", createdAt: new Date().toISOString() })
-    return NextResponse.json({ orderId })
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message || "Order failed" }, { status: 400 })
+  if (idempotencyKey) {
+    const existing = db.getOrderByIdempotencyKey(user.id, idempotencyKey)
+    if (existing) return NextResponse.json({ orderId: existing.id, duplicate: true })
   }
+
+  const restaurant = db.getRestaurantById(restaurantId)
+  if (!restaurant) return NextResponse.json({ error: "Restaurant not found" }, { status: 404 })
+
+  // Prices always come from the menu, never from the request. A cart may span several
+  // restaurants (for a per-restaurant fee); the first one anchors delivery tracking.
+  const orderItems = []
+  const restaurantIds = new Set([restaurantId])
+  for (const item of items) {
+    const dish = db.getDishById(item.dishId)
+    const source = dish && db.getRestaurantById(dish.restaurantId)
+    if (!dish || !source) {
+      return NextResponse.json({ error: `${item.name} is no longer available` }, { status: 409 })
+    }
+    if (!source.isOpen) return NextResponse.json({ error: `${source.name} is closed right now` }, { status: 409 })
+    restaurantIds.add(source.id)
+    orderItems.push({ dishId: dish.id, name: dish.name, price: dish.price, quantity: item.quantity, isVeg: dish.isVeg, image: dish.image })
+  }
+
+  const subtotal = orderItems.reduce((sum, item) => sum + item.price * item.quantity, 0)
+  let discount = 0
+  if (couponCode) {
+    const offer = db.getOffers().find((o) => o.code.toUpperCase() === couponCode.toUpperCase())
+    discount = offer ? couponDiscount(offer, subtotal) : 0
+    if (discount === 0) return NextResponse.json({ error: "The applied coupon is no longer valid" }, { status: 409 })
+  }
+  const bill = calculateBill({ subtotal, restaurantCount: restaurantIds.size, discount, tip })
+  if (Math.abs(bill.total - total) > 1) {
+    return NextResponse.json({ error: "Cart totals changed. Please review the updated total.", expected: bill }, { status: 409 })
+  }
+
+  if (paymentMethod === "wallet" && !debitWallet(user.id, bill.total, `Order payment: ${restaurant.name}`)) {
+    return NextResponse.json(
+      { error: "Insufficient wallet balance. Please top up or choose another payment method." },
+      { status: 402 },
+    )
+  }
+
+  const orderId = `ORD-${crypto.randomUUID().slice(0, 13).toUpperCase()}`
+  const now = Date.now()
+  db.createOrder(
+    {
+      id: orderId,
+      userId: user.id,
+      restaurantId,
+      restaurantName: restaurant.name,
+      total: bill.total,
+      paymentMethod,
+      deliveryAddress: JSON.stringify(deliveryAddress),
+      deliveryLat: deliveryAddress.lat,
+      deliveryLng: deliveryAddress.lng,
+      restaurantLat: restaurant.lat,
+      restaurantLng: restaurant.lng,
+      status: "preparing",
+      statusHistory: [{ status: "preparing", at: now }],
+      createdAt: new Date(now).toISOString(),
+      deliveryFee: bill.deliveryFee,
+      tip,
+      deliveryNote: deliveryNote || null,
+      idempotencyKey,
+    },
+    orderItems.map((item) => ({ ...item, orderId })),
+  )
+  notify(user.id, {
+    title: "Order placed",
+    message: `${restaurant.name} is preparing your order.`,
+    type: "order",
+    link: `/order/${orderId}`,
+    eventKey: `order-created:${orderId}`,
+  })
+  return NextResponse.json({ orderId, wallet: user.wallet })
 }
 
 export async function GET(req: NextRequest) {
   const auth = await requireAuth(req)
   if (auth instanceof NextResponse) return auth
 
-  const orders = db.getOrdersByUser(auth.userId).map((o) => ({
-    id: o.id,
-    restaurantId: o.restaurantId,
-    restaurantName: o.restaurantName,
-    items: db.getOrderItems(o.id).map((i) => ({
-      dishId: i.dishId,
-      name: i.name,
-      price: i.price,
-      quantity: i.quantity,
-      isVeg: i.isVeg,
-    })),
-    total: o.total,
-    status: o.status,
-    createdAt: o.createdAt,
-    etaMinutes: (() => {
-      if (o.status === "delivered") return 0
-      const km =
-        o.restaurantLat && o.deliveryLat
-          ? haversine({ lat: o.restaurantLat, lng: o.restaurantLng! }, { lat: o.deliveryLat, lng: o.deliveryLng! })
-          : 3
-      const remaining = km * (1 - Math.min(1, (Date.now() - new Date(o.createdAt).getTime()) / 60000 / 8))
-      return Math.max(1, Math.round((remaining / 30) * 60))
-    })(),
-    paymentMethod: o.paymentMethod,
-    rating: o.rating,
-    review: o.review,
-    deliveryAddress: (() => {
-      try {
-        return JSON.parse(o.deliveryAddress)
-      } catch {
-        return {}
-      }
-    })(),
-  }))
+  const orders = db.getOrdersByUser(auth.userId).map((order) => {
+    const o = syncOrderStatus(order)
+    const km =
+      o.restaurantLat && o.deliveryLat
+        ? haversine({ lat: o.restaurantLat, lng: o.restaurantLng! }, { lat: o.deliveryLat, lng: o.deliveryLng! })
+        : 3
+    const remaining = km * (1 - Math.min(1, (Date.now() - new Date(o.createdAt).getTime()) / 60000 / 8))
+    return {
+      id: o.id,
+      restaurantId: o.restaurantId,
+      restaurantName: o.restaurantName,
+      items: db.getOrderItems(o.id).map(({ dishId, name, price, quantity, isVeg }) => ({ dishId, name, price, quantity, isVeg })),
+      total: o.total,
+      status: o.status,
+      createdAt: o.createdAt,
+      etaMinutes: o.status === "delivered" ? 0 : Math.max(1, Math.round((remaining / 30) * 60)),
+      paymentMethod: o.paymentMethod,
+      rating: o.rating,
+      review: o.review,
+    }
+  })
   return NextResponse.json(orders)
 }

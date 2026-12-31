@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server"
 import { db } from "@/lib/db"
 import { requireAuth } from "@/lib/auth"
+import { syncOrderStatus } from "@/lib/orders"
 
 /** Live tracking snapshot for an order: rider position, ETA, progress, status history. */
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -13,6 +14,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     return NextResponse.json({ error: "Order not found" }, { status: 404 })
   }
 
+  syncOrderStatus(order)
   const tracking = db.getOrderTracking(id)
   if (!tracking) {
     return NextResponse.json({ error: "Order not found" }, { status: 404 })
@@ -23,7 +25,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   const from = tracking.restaurant
   const to = tracking.delivery
   if (from?.lat != null && to?.lat != null) {
-    route = await db.fetchRoutePolyline({ lat: from.lat, lng: from.lng! }, { lat: to.lat, lng: to.lng! })
+    route = await db.getRoutePolyline({ lat: from.lat, lng: from.lng! }, { lat: to.lat, lng: to.lng! })
   }
 
   return NextResponse.json({

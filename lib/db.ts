@@ -13,6 +13,7 @@ export interface DbRestaurant {
   rating: number
   deliveryTime: string
   distance: string
+  distanceKm: number
   image: string
   priceForTwo: number
   offer: string
@@ -46,7 +47,7 @@ export interface DbUser {
   email: string
   password: string
   phone?: string
-  dietaryPreference: string
+  dietaryPreference: "all" | "veg" | "non-veg"
   wallet: number
   createdAt: string
   role: UserRole
@@ -178,33 +179,18 @@ export interface DbAuditLog {
   createdAt: string
 }
 
-const restaurants: DbRestaurant[] = seedRestaurants.map((r) => ({
-  ...r,
-  lat: r.lat,
-  lng: r.lng,
-  cuisine: r.cuisine,
-  deliveryTime: r.deliveryTime,
-  priceForTwo: r.priceForTwo,
-  isOpen: r.isOpen,
-  totalRatings: r.totalRatings,
-  openTime: r.openTime,
-  closeTime: r.closeTime,
-}))
+export interface DbWalletTx {
+  id: string
+  userId: string
+  amount: number
+  type: "credit" | "debit"
+  reason: string
+  at: number
+}
 
-const dishes: DbDish[] = seedDishes.map((d) => ({
-  ...d,
-  isVeg: d.isVeg,
-  customizable: d.customizable,
-  bestseller: d.bestseller,
-}))
-
-const offers: DbOffer[] = seedOffers.map((o) => ({
-  ...o,
-  minOrder: o.minOrder,
-  maxDiscount: o.maxDiscount,
-  discountPercent: o.discountPercent,
-  type: o.type,
-}))
+const restaurants: DbRestaurant[] = seedRestaurants
+const dishes: DbDish[] = seedDishes
+const offers: DbOffer[] = seedOffers
 
 // ---------- Live tracking helpers ----------
 
@@ -284,19 +270,54 @@ export async function fetchRoutePolyline(from: GeoPoint, to: GeoPoint): Promise<
   }
 }
 
-const users: DbUser[] = []
-const addresses: DbAddress[] = []
-const orders: DbOrder[] = []
-const orderItems: DbOrderItem[] = []
-const favorites: DbFavorite[] = []
-const memberships: DbRestaurantMembership[] = []
-const notifications: DbNotification[] = []
-const scheduledOrders: DbScheduledOrder[] = []
-const analyticsEvents: DbAnalyticsEvent[] = []
-const auditLogs: DbAuditLog[] = []
+function createState() {
+  return {
+    users: [] as DbUser[],
+    addresses: [] as DbAddress[],
+    orders: [] as DbOrder[],
+    orderItems: [] as DbOrderItem[],
+    favorites: [] as DbFavorite[],
+    memberships: [] as DbRestaurantMembership[],
+    notifications: [] as DbNotification[],
+    scheduledOrders: [] as DbScheduledOrder[],
+    analyticsEvents: [] as DbAnalyticsEvent[],
+    auditLogs: [] as DbAuditLog[],
+    walletTransactions: [] as DbWalletTx[],
+  }
+}
+
+// Kept on globalThis so every route bundle shares one copy and hot reloads keep the data.
+const globalState = globalThis as typeof globalThis & { __foodiexzDb?: ReturnType<typeof createState> }
+const {
+  users, addresses, orders, orderItems, favorites, memberships,
+  notifications, scheduledOrders, analyticsEvents, auditLogs, walletTransactions,
+} = (globalState.__foodiexzDb ??= createState())
+
+// Road geometry never changes for a given pair of points, so look each one up once.
+const routeCache = new Map<string, NonNullable<Awaited<ReturnType<typeof fetchRoutePolyline>>>>()
+async function getRoutePolyline(from: GeoPoint, to: GeoPoint) {
+  const key = `${from.lat},${from.lng};${to.lat},${to.lng}`
+  const cached = routeCache.get(key)
+  if (cached) return cached
+  const route = await fetchRoutePolyline(from, to)
+  if (route) {
+    if (routeCache.size >= 200) routeCache.delete(routeCache.keys().next().value!)
+    routeCache.set(key, route)
+  }
+  return route
+}
+
+/** Order addresses are stored as JSON; return just the street line. */
+function addressLine(stored: string): string {
+  try {
+    return JSON.parse(stored).address ?? ""
+  } catch {
+    return stored
+  }
+}
 
 export const db = {
-  fetchRoutePolyline,
+  getRoutePolyline,
   advanceOrderStatus,
   getRestaurants: () => restaurants,
   getRestaurantById: (id: string) => restaurants.find((r) => r.id === id),
@@ -332,6 +353,10 @@ export const db = {
     const u = users.find((u) => u.id === id)
     if (u) u.wallet = Math.max(0, wallet)
   },
+  addWalletTransaction: (tx: DbWalletTx) => {
+    walletTransactions.push(tx)
+  },
+  getWalletTransactions: (userId: string) => walletTransactions.filter((t) => t.userId === userId),
   createUser: (user: DbUser) => {
     users.push(user)
     return user
@@ -350,7 +375,13 @@ export const db = {
   },
   deleteAddress: (id: string) => {
     const idx = addresses.findIndex((a) => a.id === id)
-    if (idx !== -1) addresses.splice(idx, 1)
+    if (idx === -1) return
+    const [removed] = addresses.splice(idx, 1)
+    // Keep exactly one default so checkout always has an address to preselect.
+    if (removed.isDefault) {
+      const next = addresses.find((a) => a.userId === removed.userId)
+      if (next) next.isDefault = true
+    }
   },
   clearDefaultsForUser: (userId: string) => {
     addresses.forEach((a) => {
@@ -368,7 +399,7 @@ export const db = {
     if (!order) return null
     advanceOrderStatus(order)
     const pos = riderPositionFor(order)
-    let distanceKm = order.restaurantLat && order.deliveryLat
+    const distanceKm = order.restaurantLat && order.deliveryLat
       ? haversine({ lat: order.restaurantLat, lng: order.restaurantLng! }, { lat: order.deliveryLat, lng: order.deliveryLng! })
       : 0
     const remaining = Math.max(0, distanceKm * (1 - progressForOrder(order)))
@@ -382,9 +413,9 @@ export const db = {
         name: order.restaurantName,
         lat: order.restaurantLat,
         lng: order.restaurantLng,
-        address: order.deliveryAddress,
+        address: restaurants.find((r) => r.id === order.restaurantId)?.address ?? "",
       },
-      delivery: { address: order.deliveryAddress, lat: order.deliveryLat, lng: order.deliveryLng },
+      delivery: { address: addressLine(order.deliveryAddress), lat: order.deliveryLat, lng: order.deliveryLng },
       rider: pos,
       progress: Math.min(1, progressForOrder(order)),
       distanceKm: Math.round(distanceKm * 10) / 10,

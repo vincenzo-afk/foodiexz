@@ -1,5 +1,4 @@
 @import "tailwindcss";
-@import "tw-animate-css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -23,20 +22,7 @@
   --border: oklch(0.92 0.01 280);
   --input: oklch(0.95 0.01 280);
   --ring: oklch(0.55 0.21 29);
-  --chart-1: oklch(0.55 0.21 29);
-  --chart-2: oklch(0.65 0.19 45);
-  --chart-3: oklch(0.7 0.15 100);
-  --chart-4: oklch(0.5 0.2 280);
-  --chart-5: oklch(0.6 0.18 15);
   --radius: 0.625rem;
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
 }
 
 .dark {
@@ -59,24 +45,13 @@
   --border: oklch(0.28 0.02 280);
   --input: oklch(0.25 0.02 280);
   --ring: oklch(0.65 0.19 45);
-  --chart-1: oklch(0.488 0.243 264.376);
-  --chart-2: oklch(0.696 0.17 162.48);
-  --chart-3: oklch(0.769 0.188 70.08);
-  --chart-4: oklch(0.627 0.265 303.9);
-  --chart-5: oklch(0.645 0.246 16.439);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(0.269 0 0);
-  --sidebar-ring: oklch(0.439 0 0);
 }
 
 @theme inline {
-  --font-sans: "Geist", "Geist Fallback";
-  --font-mono: "Geist Mono", "Geist Mono Fallback";
+  --font-sans: var(--font-geist), system-ui, sans-serif;
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-rise: rise 0.5s var(--ease-out-soft) backwards;
+  --animate-pop: pop 0.35s var(--ease-out-soft);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -96,23 +71,10 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
-  --color-chart-1: var(--chart-1);
-  --color-chart-2: var(--chart-2);
-  --color-chart-3: var(--chart-3);
-  --color-chart-4: var(--chart-4);
-  --color-chart-5: var(--chart-5);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
-  --color-sidebar: var(--sidebar);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-ring: var(--sidebar-ring);
 }
 
 @layer base {
@@ -122,4 +84,190 @@
   body {
     @apply bg-background text-foreground;
   }
+}
+
+@layer base {
+  html {
+    scrollbar-gutter: stable;
+  }
+  html:has(dialog[open]) {
+    overflow: hidden;
+  }
+  button:not(:disabled),
+  summary {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+}
+
+/* ---------- Motion ----------
+   Everything animates opacity/transform only, so it runs on the compositor thread. */
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+@keyframes pop {
+  0% {
+    transform: scale(0.6);
+  }
+  60% {
+    transform: scale(1.15);
+  }
+}
+@keyframes page-enter {
+  from {
+    opacity: 0.3;
+  }
+}
+@keyframes confetti {
+  from {
+    transform: translate3d(0, -5vh, 0) rotate(0);
+  }
+  80% {
+    opacity: 1;
+  }
+  to {
+    transform: translate3d(var(--drift), 105vh, 0) rotate(var(--spin));
+    opacity: 0;
+  }
+}
+
+@utility page-enter {
+  animation: page-enter 0.2s ease-out;
+}
+
+/* Children rise in one after another; capped so long lists never feel slow. */
+@utility stagger {
+  & > * {
+    animation: var(--animate-rise);
+    animation-delay: calc(min(sibling-index(), 9) * 40ms - 40ms);
+  }
+}
+
+@utility scrollbar-none {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* Tactile press feedback for buttons and chips. */
+@utility press {
+  transition:
+    transform 0.15s var(--ease-out-soft),
+    background-color 0.15s,
+    border-color 0.15s,
+    color 0.15s,
+    opacity 0.15s;
+  &:active:not(:disabled) {
+    transform: scale(0.96);
+  }
+}
+
+/* Expanding/collapsing content without measuring heights in JavaScript. */
+@utility collapsible {
+  display: grid;
+  grid-template-rows: 0fr;
+  visibility: hidden;
+  transition:
+    grid-template-rows 0.3s var(--ease-out-soft),
+    visibility 0.3s;
+  & > * {
+    overflow: hidden;
+    min-height: 0;
+  }
+  &[data-open="true"] {
+    grid-template-rows: 1fr;
+    visibility: visible;
+  }
+}
+
+.drawer {
+  position: fixed;
+  inset: 0 0 0 auto;
+  height: 100dvh;
+  max-height: none;
+  width: min(100vw, 26rem);
+  max-width: none;
+  margin: 0;
+  transform: translateX(100%);
+  transition:
+    transform 0.35s var(--ease-out-soft),
+    overlay 0.35s allow-discrete,
+    display 0.35s allow-discrete;
+}
+.drawer::backdrop {
+  background: rgb(0 0 0 / 0.5);
+  opacity: 0;
+  transition:
+    opacity 0.35s,
+    overlay 0.35s allow-discrete,
+    display 0.35s allow-discrete;
+}
+.drawer[open] {
+  transform: none;
+}
+.drawer[open]::backdrop {
+  opacity: 1;
+}
+@starting-style {
+  .drawer[open] {
+    transform: translateX(100%);
+  }
+  .drawer[open]::backdrop {
+    opacity: 0;
+  }
+}
+
+/* View transitions: card image morphs into the restaurant banner, lists glide when re-sorted. */
+::view-transition-group(*) {
+  animation-duration: 0.3s;
+  animation-timing-function: var(--ease-out-soft);
+}
+::view-transition-old(*),
+::view-transition-new(*) {
+  animation-duration: 0.2s;
+}
+::view-transition-group(.morph) {
+  overflow: hidden;
+  border-radius: 0.75rem;
+}
+::view-transition-old(.morph),
+::view-transition-new(.morph) {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+::view-transition-group(site-nav) {
+  z-index: 10;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after,
+  *::backdrop,
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Leaflet positions markers with transforms, so easing them makes the rider glide between updates. */
+.rider-marker {
+  transition: transform 1s linear;
+}
+.leaflet-zoom-anim .rider-marker {
+  transition: none;
 }

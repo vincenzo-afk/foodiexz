@@ -1,6 +1,5 @@
-"use client"
 import { InfoPage } from "../../InfoPage"
-import { Link } from "react-router-dom"
+import Link from "next/link"
 import { Bike, Clock, ShieldCheck, Heart } from "lucide-react"
 import { Button } from "../../ui/button"
 
@@ -52,7 +51,7 @@ export function About() {
       </div>
       <div className="pt-2">
         <Button asChild>
-          <Link to="/team">Meet the team</Link>
+          <Link href="/team">Meet the team</Link>
         </Button>
       </div>
     </InfoPage>

@@ -1,39 +1,19 @@
-import { useState } from "react"
-import { motion } from "motion/react"
+const COLORS = ["#FF6B6B", "#4ECDC4", "#45B7D1", "#FFA07A", "#F7DC6F", "#BB8FCE"]
 
-interface ConfettiPiece {
-  id: number
-  x: number
-  delay: number
-  duration: number
-  color: string
-}
-
-const createPieces = (): ConfettiPiece[] => {
-  const colors = ["#FF6B6B", "#4ECDC4", "#45B7D1", "#FFA07A", "#98D8C8", "#F7DC6F", "#BB8FCE"]
-  return Array.from({ length: 50 }, (_, id) => ({
-    id,
-    x: Math.random() * 100,
-    delay: Math.random() * 0.5,
-    duration: 2 + Math.random() * 2,
-    color: colors[Math.floor(Math.random() * colors.length)],
-  }))
-}
+// Fixed pseudo-random spread: no per-render randomness and no JavaScript animation loop.
+const PIECES = Array.from({ length: 40 }, (_, i) => ({
+  left: `${(i * 37) % 100}%`,
+  backgroundColor: COLORS[i % COLORS.length],
+  animation: `confetti ${2 + ((i * 7) % 10) / 6}s ${((i * 13) % 10) / 16}s cubic-bezier(0.3, 0.2, 0.7, 1) both`,
+  "--drift": `${((i * 29) % 160) - 80}px`,
+  "--spin": `${360 + ((i * 53) % 540)}deg`,
+}))
 
 export function Confetti() {
-  const [pieces] = useState<ConfettiPiece[]>(createPieces)
-
   return (
-    <div className="fixed inset-0 pointer-events-none z-50 overflow-hidden">
-      {pieces.map((piece) => (
-        <motion.div
-          key={piece.id}
-          initial={{ y: -20, x: `${piece.x}vw`, opacity: 1, rotate: 0 }}
-          animate={{ y: "100vh", rotate: 360, opacity: 0 }}
-          transition={{ duration: piece.duration, delay: piece.delay, ease: "easeIn" }}
-          className="absolute w-3 h-3 rounded-sm"
-          style={{ backgroundColor: piece.color }}
-        />
+    <div aria-hidden className="fixed inset-0 z-50 overflow-hidden pointer-events-none motion-reduce:hidden">
+      {PIECES.map((style, i) => (
+        <span key={i} className="absolute top-0 h-3 w-2 rounded-xs" style={style as React.CSSProperties} />
       ))}
     </div>
   )

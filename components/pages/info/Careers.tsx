@@ -1,6 +1,6 @@
 "use client"
 import { InfoPage } from "../../InfoPage"
-import { Link } from "react-router-dom"
+import Link from "next/link"
 import { MapPin, Briefcase } from "lucide-react"
 import { Button } from "../../ui/button"
 import { toast } from "sonner"
@@ -59,7 +59,7 @@ export function Careers() {
       </ul>
       <p>
         Don't see your role? We're always looking for exceptional people. Write to us at{" "}
-        <Link to="/contact">careers@foodiezx.com</Link>.
+        <Link href="/contact">careers@foodiezx.com</Link>.
       </p>
     </InfoPage>
   )

@@ -124,12 +124,6 @@ export const restaurants = [
   }
 ];
 
-export const demoDeliveryAddress = {
-  address: "Block 42, Connaught Place, New Delhi",
-  lat: 28.6304,
-  lng: 77.2177,
-};
-
 export const dishes = [
   // Spice Junction dishes
   {
